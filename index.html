@@ -3024,6 +3024,9 @@ tbody td { border-bottom: 1px solid var(--border) !important; }
         <div class="panel-sub" id="order-panel-sub">ยอดสั่ง = ยอดขายเฉลี่ย × (รอของ + ช่วงวางแผน) × เผื่อ − สต๊อกที่มี − ของค้างส่ง</div>
       </div>
       <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+        <button class="btn" onclick="cartAddAll()" title="ใส่ทุกรุ่นทุกสีที่มีจำนวนสั่งลงตะกร้าทีเดียว" style="color:var(--orange-d);gap:6px;font-weight:800">
+          🛒 ใส่ตะกร้าทั้งหมด
+        </button>
         <button class="btn" onclick="toggleCartModal()" style="color:var(--green-d);gap:6px">
           <svg viewBox="0 0 24 24" style="width:14px;height:14px;stroke:currentColor;fill:none;stroke-width:2"><path d="M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z"/><line x1="3" y1="6" x2="21" y2="6"/><path d="M16 10a4 4 0 0 1-8 0"/></svg>
           ดูตะกร้า (<span id="cart-count-order">0</span>)
@@ -5700,6 +5703,7 @@ function renderPantsCard(g, days){
         <div class="lot-card-avg-lbl">รวมสั่งทั้งหมด</div>
         <div><span class="lot-card-avg-val">${grandPieces}</span><span class="lot-card-avg-unit"> ตัว</span></div>
         <div style="font-size:12px;color:var(--green-d);margin-top:2px">${grandRolls} ไม้ · เฉลี่ย ${totalAvgAll} ตัว/${days}วัน</div>
+        ${grandRolls>0?`<button class="cart-select-btn" style="margin-top:6px" onclick="event.stopPropagation();cartAddModel(this)" title="ใส่ทุกไม้ของรุ่นนี้ลงตะกร้า">🛒 ใส่ทั้งรุ่น</button>`:''}
         <div style="margin-top:8px;padding-top:8px;border-top:1px solid rgba(217,119,6,.2)">
           <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end">
             <div>
@@ -5876,6 +5880,7 @@ function renderBeltCard(g, days){
       <div class="belt-qty-val">${totalOrder}</div>
       <div class="belt-qty-unit">ชิ้น / ออเดอร์</div>
       <div style="font-size:12px;color:var(--muted);margin-top:6px">เฉลี่ย ${Math.ceil(totalAvg)} ตัว/${days}วัน</div>
+      ${totalOrder>0&&!beltDisc?`<button class="cart-select-btn" style="margin-top:8px" onclick="event.stopPropagation();cartAddModel(this)" title="ใส่ทุกสีของรุ่นนี้ที่มีจำนวนสั่งลงตะกร้า">🛒 ใส่ทั้งรุ่น</button>`:''}
       ${(()=>{
         const costs=cfg.costs||{};
         let totalCost=0;
@@ -5894,6 +5899,48 @@ function renderBeltCard(g, days){
       })()}
     </div>
   </div>`;
+}
+// ── ใส่ตะกร้าทีเดียวหลายรายการ (ทั้งรุ่น / ทั้งหน้า) ──
+// ใช้ปุ่ม "ใส่ตะกร้า" ที่แสดงอยู่ในหน้า = ใส่เฉพาะสิ่งที่เห็น (ข้ามสีที่ไม่เติมแล้ว · เข็มขัดจำนวน 0 · ที่อยู่ในตะกร้าแล้ว)
+function cartAddButtons(root){
+  if(!root) return 0;
+  let n = 0;
+  root.querySelectorAll('.cart-select-btn[data-incart="0"]').forEach(btn=>{
+    try {
+      const psku = btn.getAttribute('data-psku'), name = btn.getAttribute('data-name');
+      const rd = btn.getAttribute('data-rd');
+      if(rd){
+        const roll = JSON.parse(decodeURIComponent(escape(atob(rd))));
+        if(!(roll.totalLots>0)) return;
+        cartAddRoll(psku, name, btn.getAttribute('data-col'), parseInt(btn.getAttribute('data-ri')), roll, parseInt(btn.getAttribute('data-ppl')));
+      } else {
+        const qty = parseInt(btn.getAttribute('data-qty'))||0;
+        if(qty<=0) return;
+        cartAddBelt(psku, name, btn.getAttribute('data-sku'), btn.getAttribute('data-label'), qty);
+      }
+      n++;
+    } catch(e){ console.warn('[Cart] add-all skip', e); }
+  });
+  return n;
+}
+function cartAddModel(btn){
+  const n = cartAddButtons(btn.closest('.lot-card, .belt-card'));
+  try{ renderOrderTab(); }catch(e){}
+  showCartAddedToast(n);
+}
+function cartAddAll(){
+  const n = cartAddButtons(document.getElementById('tab-order'));
+  try{ renderOrderTab(); }catch(e){}
+  showCartAddedToast(n);
+}
+function showCartAddedToast(n){
+  let t = document.getElementById('cart-add-toast');
+  if(!t){ t = document.createElement('div'); t.id = 'cart-add-toast';
+    t.style.cssText = 'position:fixed;left:50%;bottom:32px;transform:translateX(-50%);z-index:800;background:#3b2a1e;color:#fff;padding:10px 18px;border-radius:12px;font-weight:700;box-shadow:0 6px 24px rgba(0,0,0,.25)';
+    document.body.appendChild(t); }
+  t.textContent = n ? `🛒 ใส่ตะกร้าแล้ว ${n} รายการ (รวม ${cartCount()} ในตะกร้า)` : 'ไม่มีรายการใหม่ให้ใส่ — อยู่ในตะกร้าแล้ว หรือจำนวนเป็น 0';
+  t.style.display = '';
+  clearTimeout(t._h); t._h = setTimeout(()=>{ t.style.display='none'; }, 3000);
 }
 function beltCartToggle(btn){
   const psku  = btn.getAttribute('data-psku');
