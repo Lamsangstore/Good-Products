@@ -29,6 +29,17 @@
   const fkey = k => encodeURIComponent(String(k)).replace(/\./g,'%2E');
   const ago = t => { const m=Math.round((Date.now()-t)/60000); return m<1?'เมื่อกี้':m<60?`${m} นาทีที่แล้ว`:m<1440?`${Math.round(m/60)} ชม.ที่แล้ว`:`${Math.round(m/1440)} วันที่แล้ว`; };
 
+  // สเปกต้นฉบับของร้านจีน — ตัวเดียวกับ specKey() ใน ExportVcanbuy (ต้องตรงกัน ไม่งั้นหาความจำไม่เจอ)
+  // "21046-米白21046-เมตรขาว,105cm" → "21046-米白|105cm"
+  function specKey(spec){
+    return String(spec||'').split(/[,，]/).map(part=>{
+      const p = part.replace(/[\u0e00-\u0e7f\u00c0-\u024f]/g,'').trim();
+      const cjk = [...p.matchAll(/[\u4e00-\u9fff]/g)];
+      if(cjk.length){ const last = cjk[cjk.length-1]; return p.slice(0,last.index+1).replace(/\s+/g,''); }
+      return p.toLowerCase().replace(/\s+/g,'');
+    }).filter(Boolean).join('|');
+  }
+
   async function fbGet(path){
     const r = await fetch(`${DB}/config/${path}.json`, {cache:'no-store'});
     if(!r.ok) throw new Error('HTTP '+r.status);
@@ -54,6 +65,8 @@
       const txt = row.innerText || '';
       const color = ((txt.match(/สี:\s*([^\n]+)/)||txt.match(/颜色:\s*([^\n]+)/)||[])[1]||'').trim();
       const size  = ((txt.match(/ขนาด:\s*([^\n]+)/)||txt.match(/规格:\s*([^\n]+)/)||[])[1]||'').trim();
+      const zc = ((txt.match(/颜色:\s*([^\n]+)/)||[])[1]||color).trim();
+      const zs = ((txt.match(/规格:\s*([^\n]+)/)||[])[1]||size).trim();
       const pcb = itemId ? document.querySelector(`.checkproduct[value="${CSS.escape(itemId)}"], .mcheckproduct[value="${CSS.escape(itemId)}"]`) : null;
       const prow = pcb ? pcb.closest('.row') : null;
       const title = prow ? (prow.innerText||'').trim().split('\n')[0].trim() : '';
@@ -61,6 +74,8 @@
         bid, itemId, seller, title, color, size, price, cb, qtyEl, row, prow,
         text: (txt+' '+title+' '+seller).toLowerCase(),
         sig: `${itemId}|${color}|${size}`,
+        linkKeys: [...new Set([specKey(zs?zc+','+zs:zc), specKey(zc)])].map(k=>`${itemId}|${k}`),
+        link: null,
         get qty(){ return parseInt(qtyEl && qtyEl.value)||0; },
         get on(){ return !!cb.checked; },
       };
@@ -133,6 +148,11 @@
 
   // ── สถานะ ───────────────────────────────────────────────
   let PLAN = null, MAP = {};          // MAP: fkey(planKey) → sig
+  let LINKS = {};                     // ความจำของ ExportVcanbuy: fkey("รหัส1688|สเปก") → {sku,name}
+  function applyLinks(){
+    LINES.forEach(L=>{ L.link = null; for(const k of L.linkKeys){ const v = LINKS[fkey(k)]; if(v&&v.sku){ L.link = v; break; } } });
+  }
+  const linkedLine = sku => LINES.find(L=>L.link && L.link.sku===sku) || null;
   const pick = {};                    // planKey → sig ที่เลือกในรอบนี้ (ยังไม่บันทึก)
   const prodPick = {};                // parentSku → itemId
   let rate = parseFloat(localStorage.getItem('vcbRate')) || 5;
@@ -151,6 +171,7 @@
       if(sig && sigs[sig]) return sigs[sig].itemId;
       if(sig) { const id = sig.split('|')[0]; if(LINES.some(L=>L.itemId===id)) return id; }
     }
+    for(const pl of g.lines){ const L = linkedLine(pl.k); if(L) return L.itemId; }
     return '';
   }
   // แถวในตะกร้าของแผนแต่ละบรรทัด + ที่มา (saved/picked/suggest)
@@ -163,6 +184,8 @@
       if(sigs[saved]) return {L: sigs[saved], src:'saved'};
       return {L:null, src:'gone', saved};
     }
+    const ln = linkedLine(pl.k);
+    if(ln && (!itemId || ln.itemId===itemId)) return {L:ln, src:'linked'};
     if(itemId){ const s = suggest(pl, itemId); if(s) return {L:s, src:'suggest'}; }
     return {L:null, src:'none'};
   }
@@ -241,7 +264,7 @@
   }
 
   // ── 📋 แผน ──
-  function lineLabel(L){ return `${L.color||'-'}${L.size?' · '+L.size:''} · ${fmt(L.qty)}${L.on?' ✓':''}`; }
+  function lineLabel(L){ return `${L.color||'-'}${L.size?' · '+L.size:''} · ${fmt(L.qty)}${L.on?' ✓':''}${L.link&&L.link.name?' = '+L.link.name:''}`; }
   function productOptions(sel){
     return `<option value="">— เลือกสินค้าในตะกร้า VCANBuy —</option>` + products().map(P=>
       `<option value="${esc(P.itemId)}"${P.itemId===sel?' selected':''}>${esc(P.seller)} · ${esc((P.title||P.itemId).slice(0,38))} (${P.lines.length})</option>`).join('');
@@ -458,15 +481,16 @@
   async function loadPlan(){
     setMsg('กำลังโหลดแผน…');
     try{
-      const [plan, map] = await Promise.all([fbGet('vcbPlan'), fbGet('vcbMap')]);
+      const [plan, map, links] = await Promise.all([fbGet('vcbPlan'), fbGet('vcbMap'), fbGet('vcbLinks').catch(()=>null)]);
       PLAN = plan && Array.isArray(plan.lines) && plan.lines.length ? plan : null;
       MAP = map || {};
+      LINKS = (links && links.links) || {};
     }catch(e){ PLAN = null; alert('โหลดแผนจากแอปไม่สำเร็จ: '+e.message); }
-    LINES = readLines();
+    LINES = readLines(); applyLinks();
   }
 
   const api = window.__vcbCart = {
-    show(){ box.style.display=''; box.classList.remove('min'); document.documentElement.classList.add('vcb-open'); LINES = readLines(); render(); },
+    show(){ box.style.display=''; box.classList.remove('min'); document.documentElement.classList.add('vcb-open'); LINES = readLines(); applyLinks(); render(); },
     close(){
       document.removeEventListener('change', onPage, true);
       document.removeEventListener('click', onPage, true);
