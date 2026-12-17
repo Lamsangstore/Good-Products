@@ -3191,6 +3191,7 @@ tbody td { border-bottom: 1px solid var(--border) !important; }
         <div style="font-size:13px;color:var(--muted);margin-top:2px" id="cart-modal-count">0 รายการ</div>
       </div>
       <div style="display:flex;gap:8px">
+        <button class="btn" onclick="openVcbBookmarkHelp()" title="ติดตั้งปุ่ม bookmark สำหรับหน้าตะกร้า VCANBuy" style="color:var(--orange-d);font-size:13px">🔖 ปุ่ม VCANBuy</button>
         <button class="btn" onclick="clearCart()" style="color:var(--red-d);font-size:13px">🗑 ล้างทั้งหมด</button>
         <button class="btn" onclick="toggleCartModal()" style="color:var(--muted)">✕</button>
       </div>
@@ -3199,6 +3200,9 @@ tbody td { border-bottom: 1px solid var(--border) !important; }
       <div class="empty" style="padding:40px">ยังไม่มีรายการ</div>
     </div>
     <div class="cart-modal-footer">
+      <button class="btn" onclick="sendPlanToVcb()" title="ส่งจำนวนในตะกร้านี้ไปกรอกในตะกร้า VCANBuy" style="padding:14px;border-radius:14px;font-size:15px;font-weight:700;color:var(--orange-d);justify-content:center">
+        🛒 ส่งไป VCANBuy
+      </button>
       <button class="btn" onclick="submitCartOrder()" style="flex:1;padding:14px;background:var(--blue);color:#fff;border-radius:14px;font-size:16px;font-weight:700;justify-content:center">
         ✅ สร้างใบสั่งซื้อ
       </button>
@@ -5918,6 +5922,11 @@ function setBeltQty(parentSku,sku,val){
 // cart = { id: { type:'pants'|'belt'|'other', parentSku, name, color?, rollIndex?, qty?, details } }
 // ══════════════════════════════════════════════════════
 let cart = {};
+// เก็บตะกร้าไว้ในเครื่อง — รีเฟรชหน้าแล้วไม่หาย
+try { cart = JSON.parse(localStorage.getItem('lamsang_cart')||'{}')||{}; } catch(e){ cart = {}; }
+function saveCartLocal(){ try { localStorage.setItem('lamsang_cart', JSON.stringify(cart)); } catch(e){} }
+if(document.readyState==='loading') document.addEventListener('DOMContentLoaded', ()=>{ try{ updateCartFab(); }catch(e){} });
+else setTimeout(()=>{ try{ updateCartFab(); }catch(e){} }, 0);
 
 function cartId(parentSku, color='', rollIndex=''){
   return `${parentSku}__${color}__${rollIndex}`;
@@ -5926,6 +5935,7 @@ function cartCount(){
   return Object.keys(cart).length;
 }
 function updateCartFab(){
+  saveCartLocal();
   const n = cartCount();
   const fab = $('cart-fab');
   const badge = $('cart-count');
@@ -5986,6 +5996,7 @@ function cartAddRoll(parentSku, name, color, rollIndex, rollData, piecesPerLot){
     rollIndex, rollLabel:`ไม้ ${rollIndex+1}`,
     szSummary, extraSummary, pieces,
     lots: rollData.totalLots,
+    piecesPerLot: piecesPerLot||10,
     counts: rollData.counts||{},
     extraCounts: rollData.extraCounts||{},
     skuMap,   // size→sku
@@ -6174,8 +6185,7 @@ function renderCartModal(){
 
 // ── Update size count in cart item (pants) ──
 function cartUpdateSize(parentSku, color, rollIndex, sz, newVal){
-  const id = `${parentSku}||${color}||${rollIndex}`;
-  const item = cart[id];
+  const item = cart[cartId(parentSku, color, rollIndex)];
   if(!item) return;
   const ppl = item.piecesPerLot||10;
   const old = (item.counts[sz]||0) + (item.extraCounts?.[sz]||0);
@@ -6206,13 +6216,12 @@ function cartUpdateSize(parentSku, color, rollIndex, sz, newVal){
   }
   _updateCartCostSummary();
   // Update cart badge counts
-  updateCartBadge();
+  updateCartFab(); saveCartLocal();
 }
 
 // ── Update belt qty in cart ──
 function cartUpdateBeltQty(parentSku, skuKey, newVal){
-  const id = `${parentSku}||${skuKey}`;
-  const item = cart[id] || Object.values(cart).find(i=>i.parentSku===parentSku&&i.skuKey===skuKey);
+  const item = cart[cartId(parentSku, skuKey)] || Object.values(cart).find(i=>i.parentSku===parentSku&&i.skuKey===skuKey);
   if(!item) return;
   item.qty = Math.max(0, newVal);
   // Update cost display inline without full re-render
@@ -6221,7 +6230,7 @@ function cartUpdateBeltQty(parentSku, skuKey, newVal){
   if(costEl && cp) costEl.textContent = `= ${(cp*item.qty).toLocaleString('th-TH')} ฿`;
   // Update grand total in summary box
   _updateCartCostSummary();
-  updateCartBadge();
+  updateCartFab(); saveCartLocal();
 }
 
 function _updateCartCostSummary(){
@@ -6352,6 +6361,98 @@ function showOrderSummaryFromCart(order, days){
   document.querySelectorAll('.tab-btn').forEach(b=>{ if(b.textContent.includes('ประวัติ')) b.classList.add('active'); });
   syncMobileNav('history');
   setTimeout(()=>loadOrderHistory(), 300);
+}
+
+// ══════════════════════════════════════════════════════
+// ส่งตะกร้า / ใบสั่ง → ตะกร้า VCANBuy
+//   แอปเขียนแผนไว้ที่ config/vcbPlan (Firebase) แล้วเปิด vcanbuy.com/cart.php
+//   ปุ่ม bookmark "🛒 ตะกร้า VCANBuy" (vcb-cart.js) บนหน้านั้นอ่านแผนไปกรอกจำนวน + ติ๊กเลือก
+// ══════════════════════════════════════════════════════
+const VCB_CART_URL = 'https://www.vcanbuy.com/cart.php';
+
+// แตกรายการตะกร้า/ใบสั่ง → แถวละ 1 SKU (เข็มขัด = สี · กางเกง = สี × ไซส์)
+function vcbPlanLines(items){
+  const out = {};
+  const add = (k, line) => {
+    if(!line.q) return;
+    if(out[k]) out[k].q += line.q; else out[k] = { k, ...line };
+  };
+  (items||[]).forEach(item=>{
+    const p = item.parentSku, t = item.factoryName||item.name||p;
+    if(item.type==='pants'){
+      const ppl = item.piecesPerLot || getPiecesPerLot(p) || 10;
+      const cp = getCostPerPiece(p), cx = getCostXXL(p)||cp;
+      const lots = {};
+      [item.counts||{}, item.extraCounts||{}].forEach(m=>Object.entries(m).forEach(([sz,n])=>{ lots[sz]=(lots[sz]||0)+(Number(n)||0); }));
+      Object.entries(lots).forEach(([sz,n])=>{
+        if(!(n>0)) return;
+        const sku = (item.skuMap||{})[sz.toUpperCase()] || (item.skuMap||{})[sz];
+        add(sku || `${p}|${item.color||''}|${sz}`, {
+          p, t, c: item.color||'', s: sz, q: n*ppl,
+          b: (sz.toUpperCase()==='XXL' ? cx : cp) || 0,
+        });
+      });
+    } else {
+      const sk = item.skuKey || item.sku || item.color || '';
+      add(sk || `${p}|${item.color||''}`, {
+        p, t, c: item.color||'', s: '', q: Number(item.qty)||0,
+        b: Number(((orderConfig[p]||{}).costs||{})[sk])||0,
+      });
+    }
+  });
+  return Object.values(out);
+}
+
+async function sendPlanToVcb(orderKey){
+  let items, name;
+  if(orderKey){
+    const o = orderHistory.find(x=>x.key===orderKey);
+    if(!o){ alert('ไม่พบใบสั่งนี้'); return; }
+    items = o.items||[];
+    name = o.customName || o.autoName || getOrderNameSummary(o);
+  } else {
+    items = Object.values(cart);
+    name = 'ตะกร้าในแอป';
+  }
+  const lines = vcbPlanLines(items);
+  if(!lines.length){ alert('ยังไม่มีรายการที่มีจำนวน'); return; }
+  // เปิดแท็บก่อน await (กันเบราว์เซอร์บล็อกป๊อปอัป)
+  const win = window.open(VCB_CART_URL, 'vcanbuy-cart');
+  const db = getRtdb();
+  if(!db){ alert('Firebase ไม่พร้อม — ส่งแผนไม่ได้'); return; }
+  try {
+    await db.ref(RTDB_CONFIG+'/vcbPlan').set({ at: Date.now(), name, orderKey: orderKey||null, lines });
+  } catch(e){ alert('ส่งแผนไม่สำเร็จ: '+e.message); return; }
+  const pcs = lines.reduce((s,l)=>s+l.q,0);
+  if(!localStorage.getItem('vcbCartBookmarkSeen')) openVcbBookmarkHelp();
+  else if(!win) alert(`ส่งแผนแล้ว (${lines.length} รายการ · ${pcs.toLocaleString()} ชิ้น)\nเปิด ${VCB_CART_URL} แล้วกดปุ่ม bookmark "🛒 ตะกร้า VCANBuy"`);
+}
+
+// ลิงก์ bookmarklet — โหลด vcb-cart.js ล่าสุดจากโดเมนของแอปนี้
+function vcbBookmarkHref(){
+  return `javascript:(()=>{const s=document.createElement('script');s.src='${location.origin}/vcb-cart.js?'+Date.now();document.body.appendChild(s);})()`;
+}
+function openVcbBookmarkHelp(){
+  try { localStorage.setItem('vcbCartBookmarkSeen','1'); } catch(e){}
+  let m = document.getElementById('vcb-bm-modal');
+  if(!m){
+    m = document.createElement('div');
+    m.id = 'vcb-bm-modal';
+    m.style.cssText = 'position:fixed;inset:0;z-index:700;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;padding:16px';
+    m.onclick = e=>{ if(e.target===m) m.remove(); };
+    m.innerHTML = `<div style="background:var(--surface,#fff);color:var(--text);border-radius:16px;max-width:460px;width:100%;padding:22px 24px;box-shadow:0 20px 60px rgba(0,0,0,.3);font-family:'Anuphan',sans-serif">
+      <div style="font-size:18px;font-weight:800;margin-bottom:10px">🛒 ปุ่มตะกร้า VCANBuy</div>
+      <div style="font-size:14px;line-height:1.7;color:var(--muted)">
+        <b style="color:var(--text)">ติดตั้งครั้งเดียว:</b> ลากปุ่มส้มด้านล่างไปวางบนแถบ Bookmark ของ Chrome (กด ⌘⇧B ถ้าไม่เห็นแถบ)<br>
+        <b style="color:var(--text)">ใช้งาน:</b> เปิดหน้าตะกร้า vcanbuy.com/cart.php แล้วกดปุ่มนั้น → กรอกจำนวนตามแผน · ติ๊กเลือก · ค้นหา/ตั้งจำนวนหลายแถว · สรุปเป็นบาท
+      </div>
+      <div style="text-align:center;margin:18px 0 6px">
+        <a href="${vcbBookmarkHref().replace(/"/g,'&quot;')}" onclick="event.preventDefault();alert('ลากปุ่มนี้ไปวางที่แถบ Bookmark — อย่ากด')" style="display:inline-block;padding:10px 20px;background:#e8833a;color:#fff;border-radius:10px;font-weight:800;text-decoration:none">🛒 ตะกร้า VCANBuy</a>
+      </div>
+      <div style="text-align:right"><button class="btn" onclick="document.getElementById('vcb-bm-modal').remove()">ปิด</button></div>
+    </div>`;
+    document.body.appendChild(m);
+  }
 }
 
 // ══════════════════════════════════════════════════════
@@ -6571,6 +6672,7 @@ function renderOrderHistory(){
         </div>
         <div style="display:flex;flex-direction:column;gap:5px;align-items:flex-end;flex-shrink:0">
           <div style="display:flex;gap:5px">
+            <button class="btn" style="font-size:11px;padding:3px 8px;color:var(--orange-d)" title="ส่งใบสั่งนี้ไปกรอกในตะกร้า VCANBuy" onclick="event.stopPropagation();sendPlanToVcb('${order.key}')">🛒</button>
             <button class="btn" style="font-size:11px;padding:3px 8px;color:var(--blue-d)" onclick="event.stopPropagation();reloadCartFromHistory('${order.key}')">🔄</button>
             <button class="btn" style="font-size:11px;padding:3px 8px;color:var(--red-d)" onclick="event.stopPropagation();deleteOrderHistory('${order.key}')">🗑</button>
           </div>
@@ -7062,7 +7164,9 @@ function reloadCartFromHistory(key){
   // Load items back into cart
   cart={};
   (order.items||[]).forEach(item=>{
-    const id=cartId(item.parentSku, item.color||'', item.rollIndex??'');
+    const id=item.type==='pants'
+      ? cartId(item.parentSku, item.color||'', item.rollIndex??'')
+      : cartId(item.parentSku, item.skuKey||item.color||'');
     cart[id]=item;
   });
   updateCartFab();
