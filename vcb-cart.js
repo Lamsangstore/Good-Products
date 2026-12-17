@@ -174,8 +174,27 @@
       if(sig) { const id = sig.split('|')[0]; if(LINES.some(L=>L.itemId===id)) return id; }
     }
     for(const pl of g.lines){ const L = linkedLine(pl.k); if(L) return L.itemId; }
-    return '';
+    return autoProduct(g);
   }
+  // หาสินค้าในตะกร้าให้เองจากชื่อสี/ไซส์ — ต้องเจอครบทุกบรรทัดของรุ่น และชนะขาดตัวอื่น (เสมอ = ไม่เดา)
+  // ข้ามสินค้าที่มีแถวรู้จักแล้วว่าเป็น SKU ของรุ่นอื่น
+  let autoProd = {};
+  function autoProduct(g){
+    if(g.p in autoProd) return autoProd[g.p];
+    const mine = new Set(g.lines.map(pl=>pl.k));
+    const scored = products()
+      .filter(P=>!P.lines.some(L=>L.link && !mine.has(L.link.sku)))
+      .map(P=>{
+        let tot = 0, hit = 0;
+        g.lines.forEach(pl=>{ const b = Math.max(0, ...P.lines.map(L=>score(pl,L))); if(b>0){ tot += b; hit++; } });
+        return {P, tot, hit};
+      })
+      .filter(x=>x.hit===g.lines.length)
+      .sort((a,b)=>b.tot-a.tot);
+    const id = scored.length && !(scored[1] && scored[1].tot===scored[0].tot) ? scored[0].P.itemId : '';
+    return (autoProd[g.p] = id);
+  }
+  const isAutoProduct = g => prodPick[g.p]===undefined && autoProd[g.p] && groupProduct(g)===autoProd[g.p];
   // แถวในตะกร้าของแผนแต่ละบรรทัด + ที่มา (saved/picked/suggest)
   function resolve(pl, itemId){
     const sigs = bySig();
@@ -293,7 +312,7 @@
     const P = products().find(x=>x.itemId===itemId);
     const known = P && P.lines.find(L=>L.link);
     const btn = `<button class="pp-btn" data-open-pp="${esc(g.p)}">${P?imgTag(P.lines[0].img):''}
-      <span style="flex:1">${P?`${esc(P.seller)} · ${P.lines.length} แถว${known?` <span class="lk" style="color:#17803d">= ${esc(known.link.name.split(' · ')[0])}</span>`:''}`:'— กดเพื่อเลือกสินค้าในตะกร้า —'}</span><span>${openPP===g.p?'▴':'▾'}</span></button>`;
+      <span style="flex:1">${P&&isAutoProduct(g)?'<span class="chip warn">เดา</span> ':''}${P?`${esc(P.seller)} · ${P.lines.length} แถว${known?` <span class="lk" style="color:#17803d">= ${esc(known.link.name.split(' · ')[0])}</span>`:''}`:'— กดเพื่อเลือกสินค้าในตะกร้า —'}</span><span>${openPP===g.p?'▴':'▾'}</span></button>`;
     if(openPP!==g.p) return btn;
     const q = ppFilter.toLowerCase();
     const list = products().filter(x=>!q || (x.seller+' '+x.title+' '+x.lines.map(L=>L.color+' '+(L.link?L.link.name:'')).join(' ')).toLowerCase().includes(q));
@@ -537,11 +556,11 @@
       MAP = map || {};
       LINKS = (links && links.links) || {};
     }catch(e){ PLAN = null; alert('โหลดแผนจากแอปไม่สำเร็จ: '+e.message); }
-    LINES = readLines(); applyLinks();
+    LINES = readLines(); applyLinks(); autoProd = {};
   }
 
   const api = window.__vcbCart = {
-    show(){ box.style.display=''; box.classList.remove('min'); document.documentElement.classList.add('vcb-open'); LINES = readLines(); applyLinks(); render(); },
+    show(){ box.style.display=''; box.classList.remove('min'); document.documentElement.classList.add('vcb-open'); LINES = readLines(); applyLinks(); autoProd = {}; render(); },
     close(){
       document.removeEventListener('change', onPage, true);
       document.removeEventListener('click', onPage, true);
