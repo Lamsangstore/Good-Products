@@ -67,11 +67,13 @@
       const size  = ((txt.match(/ขนาด:\s*([^\n]+)/)||txt.match(/规格:\s*([^\n]+)/)||[])[1]||'').trim();
       const zc = ((txt.match(/颜色:\s*([^\n]+)/)||[])[1]||color).trim();
       const zs = ((txt.match(/规格:\s*([^\n]+)/)||[])[1]||size).trim();
+      const im = row.querySelector('img.box_image_path, img');
+      const img = im ? (((im.getAttribute('onclick')||'').match(/'(https?:[^']+)'/)||[])[1] || im.src || '') : '';
       const pcb = itemId ? document.querySelector(`.checkproduct[value="${CSS.escape(itemId)}"], .mcheckproduct[value="${CSS.escape(itemId)}"]`) : null;
       const prow = pcb ? pcb.closest('.row') : null;
       const title = prow ? (prow.innerText||'').trim().split('\n')[0].trim() : '';
       return {
-        bid, itemId, seller, title, color, size, price, cb, qtyEl, row, prow,
+        bid, itemId, seller, title, color, size, price, cb, qtyEl, row, prow, img,
         text: (txt+' '+title+' '+seller).toLowerCase(),
         sig: `${itemId}|${color}|${size}`,
         linkKeys: [...new Set([specKey(zs?zc+','+zs:zc), specKey(zc)])].map(k=>`${itemId}|${k}`),
@@ -238,6 +240,19 @@
     #vcb-cart a.shop{color:#7a4b24;text-decoration:none;cursor:pointer}
     #vcb-cart a.shop:hover{text-decoration:underline}
     #vcb-cart .msg{flex:1;font-size:12px;color:#9a7b62}
+    #vcb-cart .pp-btn{display:flex;align-items:center;gap:8px;width:100%;text-align:left;background:#fff7ee;border:1px dashed #e9cfb3;padding:6px 8px;font-weight:600}
+    #vcb-cart .pp-btn img,#vcb-cart .pp-grid img,#vcb-cart .ln img{object-fit:cover;border-radius:8px;background:#f3e4d3;display:block}
+    #vcb-cart .pp-btn img{width:44px;height:44px}
+    #vcb-cart .pp-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(92px,1fr));gap:6px;margin:6px 0;max-height:340px;overflow:auto;padding:2px}
+    #vcb-cart .pp-grid button{background:#fff;border:2px solid #f0dcc6;padding:4px;font-weight:600;font-size:11px;line-height:1.3;color:#7a4b24;text-align:center}
+    #vcb-cart .pp-grid button.on{border-color:#e8833a;background:#fff1e3}
+    #vcb-cart .pp-grid img{width:100%;aspect-ratio:1;margin-bottom:3px}
+    #vcb-cart .lns{display:flex;flex-wrap:wrap;gap:6px;margin-top:4px}
+    #vcb-cart .ln{width:76px;background:#fff;border:2px solid #f0dcc6;padding:3px;font-size:11px;line-height:1.25;font-weight:600;color:#5b3a22;text-align:center}
+    #vcb-cart .ln img{width:100%;aspect-ratio:1;margin-bottom:2px}
+    #vcb-cart .ln.on{border-color:#e8833a;background:#fff1e3;box-shadow:0 0 0 2px #fbd3ad}
+    #vcb-cart .ln.none{display:flex;align-items:center;justify-content:center;min-height:60px;color:#9a7b62}
+    #vcb-cart .ln .lk{color:#17803d}
     .vcb-hide{display:none!important}
     .vcb-flash{outline:3px solid #e8833a!important;outline-offset:2px;transition:outline .3s}
   </style>
@@ -264,10 +279,33 @@
   }
 
   // ── 📋 แผน ──
-  function lineLabel(L){ return `${L.color||'-'}${L.size?' · '+L.size:''} · ${fmt(L.qty)}${L.on?' ✓':''}${L.link&&L.link.name?' = '+L.link.name:''}`; }
-  function productOptions(sel){
-    return `<option value="">— เลือกสินค้าในตะกร้า VCANBuy —</option>` + products().map(P=>
-      `<option value="${esc(P.itemId)}"${P.itemId===sel?' selected':''}>${esc(P.seller)} · ${esc((P.title||P.itemId).slice(0,38))} (${P.lines.length})</option>`).join('');
+  // ชื่อสีแบบสั้นอ่านง่าย: ใช้ส่วนภาษาไทยถ้ามี ("黑色สีดำ" → "สีดำ") ไม่งั้นใช้ภาษาจีน
+  function shortColor(c){
+    const th = (String(c).match(/[\u0e00-\u0e7f][\u0e00-\u0e7f\s]*/g)||[]).join(' ').trim();
+    if(th) return th;
+    const zh = (String(c).match(/[\u4e00-\u9fff]+/g)||[]).join('');
+    return zh || String(c).slice(0,14);
+  }
+  const imgTag = (u, alt='') => u ? `<img src="${esc(u)}" alt="${esc(alt)}" loading="lazy" referrerpolicy="no-referrer">` : `<div style="aspect-ratio:1;background:#f3e4d3;border-radius:8px"></div>`;
+  let openPP = null;                  // parentSku ที่กำลังเปิดตัวเลือกสินค้า
+  let ppFilter = '';
+  function productPicker(g, itemId){
+    const P = products().find(x=>x.itemId===itemId);
+    const known = P && P.lines.find(L=>L.link);
+    const btn = `<button class="pp-btn" data-open-pp="${esc(g.p)}">${P?imgTag(P.lines[0].img):''}
+      <span style="flex:1">${P?`${esc(P.seller)} · ${P.lines.length} แถว${known?` <span class="lk" style="color:#17803d">= ${esc(known.link.name.split(' · ')[0])}</span>`:''}`:'— กดเพื่อเลือกสินค้าในตะกร้า —'}</span><span>${openPP===g.p?'▴':'▾'}</span></button>`;
+    if(openPP!==g.p) return btn;
+    const q = ppFilter.toLowerCase();
+    const list = products().filter(x=>!q || (x.seller+' '+x.title+' '+x.lines.map(L=>L.color+' '+(L.link?L.link.name:'')).join(' ')).toLowerCase().includes(q));
+    return btn + `<input type="search" data-ppf placeholder="กรองชื่อร้าน / รหัส / สี" value="${esc(ppFilter)}" style="width:100%;margin-top:6px">
+      <div class="pp-grid">${list.map(x=>{ const k = x.lines.find(L=>L.link);
+        return `<button data-pick-prod="${esc(x.itemId)}" data-pp="${esc(g.p)}" class="${x.itemId===itemId?'on':''}" title="${esc(x.title)}">${imgTag(x.lines[0].img)}${x.lines.length} แถว · ${esc(x.seller.slice(0,8))}${k?`<br><span style="color:#17803d">${esc(k.link.name.split(' · ')[0])}</span>`:''}</button>`; }).join('')||'<span class="muted">ไม่พบ</span>'}</div>`;
+  }
+  function linePicker(pl, plines, r){
+    if(!plines.length) return '';
+    return `<div class="lns">${plines.map(L=>`<button class="ln${r.L&&r.L.sig===L.sig?' on':''}" data-pick-line="${esc(L.sig)}" data-pk="${esc(pl.k)}" title="${esc(L.color+' · '+L.size)}">
+        ${imgTag(L.img)}${esc(shortColor(L.color))}${L.size?`<br><span class="muted">${esc(L.size)}</span>`:''}<br>${fmt(L.qty)} ชิ้น${L.on?' ✓':''}${L.link?`<br><span class="lk">${esc(L.link.name.split(' · ')[1]||'')}</span>`:''}</button>`).join('')}
+      <button class="ln none${r.L?'':' on'}" data-pick-line="" data-pk="${esc(pl.k)}">✕ ไม่มี</button></div>`;
   }
   function renderPlan(){
     if(!PLAN){
@@ -290,18 +328,16 @@
         const st = status(pl, r);
         if(st.cls==='ok') ok++; else if(st.cls==='warn') warn++; else miss++;
         const vcbBaht = r.L ? r.L.price*rate : 0;
-        const opts = `<option value="">— ไม่มี / ยังไม่จับคู่ —</option>` + plines.map(L=>
-          `<option value="${esc(L.sig)}"${r.L&&r.L.sig===L.sig?' selected':''}>${esc(lineLabel(L))}</option>`).join('');
         rows += `<div class="pl">
           <div><b>${esc(pl.c||'-')}${pl.s?' · '+esc(pl.s):''}</b> <span class="chip ${st.cls}">${esc(st.txt)}</span>
             ${pl.b||vcbBaht?`<div class="muted">${pl.b?`ทุนในแอป ฿${fmt(pl.b,1)}`:''}${pl.b&&vcbBaht?' · ':''}${vcbBaht?`VCB ¥${fmt(r.L.price,2)} ≈ ฿${fmt(vcbBaht,1)}`:''}${pl.b&&vcbBaht&&Math.abs(vcbBaht-pl.b)/pl.b>.15?` <b style="color:#c02626">(${vcbBaht>pl.b?'แพงกว่า':'ถูกกว่า'})</b>`:''}</div>`:''}</div>
           <div class="q">${fmt(pl.q)}</div>
           <div style="grid-column:1/3">${r.src==='gone'?`<div class="muted" style="color:#c02626">แถวที่เคยจับคู่ (${esc(r.saved.split('|').slice(1).join(' · '))}) ไม่อยู่ในตะกร้า — ต้องกดใส่ตะกร้าจากหน้า 1688/VCANBuy ก่อน หรือเลือกแถวใหม่</div>`:''}
-            <select data-pk="${esc(pl.k)}" ${itemId?'':'disabled'}>${opts}</select></div>
+            ${linePicker(pl, plines, r)}</div>
         </div>`;
       });
       cards += `<div class="card"><div class="gt">${esc(g.t||g.p)}</div>
-        <select data-pp="${esc(g.p)}" style="width:100%">${productOptions(itemId)}</select>${rows}</div>`;
+        ${productPicker(g, itemId)}${rows}</div>`;
     });
     const extra = LINES.filter(L=>L.on && !usedBids.has(L.bid));
     html += `<div class="sum"><span class="chip ok">✓ ตรง ${ok}</span><span class="chip warn">≠ ต้องแก้ ${warn}</span><span class="chip bad">✗ ไม่มี/ยังไม่จับคู่ ${miss}</span>${todo?`<span class="chip off">เดาให้ ${todo} — ตรวจก่อน</span>`:''}</div>`;
@@ -432,6 +468,16 @@
   // ── events ──
   box.addEventListener('click', async e=>{
     if(box.classList.contains('min')){ box.classList.remove('min'); document.documentElement.classList.add('vcb-open'); return; }
+    const pk = e.target.closest('[data-open-pp],[data-pick-prod],[data-pick-line]');
+    if(pk){
+      if(pk.dataset.openPp!==undefined){ openPP = openPP===pk.dataset.openPp ? null : pk.dataset.openPp; ppFilter=''; render(); }
+      else if(pk.dataset.pickProd!==undefined){
+        const pp = pk.dataset.pp; prodPick[pp] = pk.dataset.pickProd; openPP = null;
+        planGroups().find(g=>g.p===pp)?.lines.forEach(pl=>{ delete pick[pl.k]; });
+        render();
+      } else { pick[pk.dataset.pk] = pk.dataset.pickLine; render(); }
+      return;
+    }
     const t = e.target.closest('[data-tab],[data-act],[data-shop]'); if(!t) return;
     if(t.dataset.tab){ tab = t.dataset.tab; render(); return; }
     if(t.dataset.shop!==undefined){
@@ -461,6 +507,11 @@
       if(confirm(`ตั้งจำนวนเป็น ${n} ชิ้น ให้ ${list.length} แถว?`)) await bulkQty(list, n);
     }
     else if(a==='copy') await copyTsv();
+  });
+  box.addEventListener('input', e=>{
+    if(e.target.dataset.ppf===undefined) return;
+    ppFilter = e.target.value; const pos = e.target.selectionStart; render();
+    const n = body.querySelector('[data-ppf]'); if(n){ n.focus(); n.setSelectionRange(pos,pos); }
   });
   box.addEventListener('change', e=>{
     const t = e.target;
