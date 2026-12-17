@@ -3024,7 +3024,7 @@ tbody td { border-bottom: 1px solid var(--border) !important; }
         <div class="panel-sub" id="order-panel-sub">ยอดสั่ง = ยอดขายเฉลี่ย × (รอของ + ช่วงวางแผน) × เผื่อ − สต๊อกที่มี − ของค้างส่ง</div>
       </div>
       <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-        <button class="btn" onclick="cartAddAll()" title="ใส่ทุกรุ่นทุกสีที่มีจำนวนสั่งลงตะกร้าทีเดียว" style="color:var(--orange-d);gap:6px;font-weight:800">
+        <button class="btn" onclick="cartAddAll()" title="ใส่ทุกรุ่นทุกสีลงตะกร้าทีเดียว (รวมที่จำนวน 0)" style="color:var(--orange-d);gap:6px;font-weight:800">
           🛒 ใส่ตะกร้าทั้งหมด
         </button>
         <button class="btn" onclick="toggleCartModal()" style="color:var(--green-d);gap:6px">
@@ -5880,7 +5880,7 @@ function renderBeltCard(g, days){
       <div class="belt-qty-val">${totalOrder}</div>
       <div class="belt-qty-unit">ชิ้น / ออเดอร์</div>
       <div style="font-size:12px;color:var(--muted);margin-top:6px">เฉลี่ย ${Math.ceil(totalAvg)} ตัว/${days}วัน</div>
-      ${totalOrder>0&&!beltDisc?`<button class="cart-select-btn" style="margin-top:8px" onclick="event.stopPropagation();cartAddModel(this)" title="ใส่ทุกสีของรุ่นนี้ที่มีจำนวนสั่งลงตะกร้า">🛒 ใส่ทั้งรุ่น</button>`:''}
+      ${!beltDisc?`<button class="cart-select-btn" style="margin-top:8px" onclick="event.stopPropagation();cartAddModel(this)" title="ใส่ทุกสีของรุ่นนี้ลงตะกร้า (รวมสีที่จำนวน 0)">🛒 ใส่ทั้งรุ่น</button>`:''}
       ${(()=>{
         const costs=cfg.costs||{};
         let totalCost=0;
@@ -5901,7 +5901,8 @@ function renderBeltCard(g, days){
   </div>`;
 }
 // ── ใส่ตะกร้าทีเดียวหลายรายการ (ทั้งรุ่น / ทั้งหน้า) ──
-// ใช้ปุ่ม "ใส่ตะกร้า" ที่แสดงอยู่ในหน้า = ใส่เฉพาะสิ่งที่เห็น (ข้ามสีที่ไม่เติมแล้ว · เข็มขัดจำนวน 0 · ที่อยู่ในตะกร้าแล้ว)
+// ใช้ปุ่ม "ใส่ตะกร้า" ที่แสดงอยู่ในหน้า = ใส่เฉพาะสิ่งที่เห็น (ข้ามสีที่ไม่เติมแล้ว · ที่อยู่ในตะกร้าแล้ว)
+// จำนวน 0 ก็ใส่ด้วย — ไปแก้จำนวนในตะกร้าได้ (ตอนส่งไป VCANBuy แถว 0 ชิ้นจะไม่ถูกส่ง)
 function cartAddButtons(root){
   if(!root) return 0;
   let n = 0;
@@ -5911,11 +5912,9 @@ function cartAddButtons(root){
       const rd = btn.getAttribute('data-rd');
       if(rd){
         const roll = JSON.parse(decodeURIComponent(escape(atob(rd))));
-        if(!(roll.totalLots>0)) return;
         cartAddRoll(psku, name, btn.getAttribute('data-col'), parseInt(btn.getAttribute('data-ri')), roll, parseInt(btn.getAttribute('data-ppl')));
       } else {
-        const qty = parseInt(btn.getAttribute('data-qty'))||0;
-        if(qty<=0) return;
+        const qty = Math.max(0, parseInt(btn.getAttribute('data-qty'))||0);
         cartAddBelt(psku, name, btn.getAttribute('data-sku'), btn.getAttribute('data-label'), qty);
       }
       n++;
@@ -5938,7 +5937,7 @@ function showCartAddedToast(n){
   if(!t){ t = document.createElement('div'); t.id = 'cart-add-toast';
     t.style.cssText = 'position:fixed;left:50%;bottom:32px;transform:translateX(-50%);z-index:800;background:#3b2a1e;color:#fff;padding:10px 18px;border-radius:12px;font-weight:700;box-shadow:0 6px 24px rgba(0,0,0,.25)';
     document.body.appendChild(t); }
-  t.textContent = n ? `🛒 ใส่ตะกร้าแล้ว ${n} รายการ (รวม ${cartCount()} ในตะกร้า)` : 'ไม่มีรายการใหม่ให้ใส่ — อยู่ในตะกร้าแล้ว หรือจำนวนเป็น 0';
+  t.textContent = n ? `🛒 ใส่ตะกร้าแล้ว ${n} รายการ (รวม ${cartCount()} ในตะกร้า)` : 'ไม่มีรายการใหม่ให้ใส่ — อยู่ในตะกร้าครบแล้ว';
   t.style.display = '';
   clearTimeout(t._h); t._h = setTimeout(()=>{ t.style.display='none'; }, 3000);
 }
